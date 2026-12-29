@@ -9,6 +9,11 @@ locals {
   org        = data.aws_organizations_organization.this
   root_id    = local.org.roots[0].id
 
+  # The role Organizations creates in every member account, assumed only from the management account: the one
+  # principal that may change the account baseline, because it is how this module applies it.
+  access_role     = "OrganizationAccountAccessRole"
+  access_role_arn = "arn:${local.partition}:iam::*:role/${local.access_role}"
+
   trail_name  = "organization-trail"
   trail_arn   = "arn:${local.partition}:cloudtrail:${data.aws_region.current.region}:${local.account_id}:trail/${local.trail_name}"
   bucket_name = "cloudtrail-logs-org-${local.account_id}"
@@ -41,12 +46,48 @@ locals {
           Sid    = "ProtectBaseline"
           Effect = "Deny"
           Action = [
+            "access-analyzer:ApplyArchiveRule",
+            "access-analyzer:CreateArchiveRule",
             "access-analyzer:DeleteAnalyzer",
+            "access-analyzer:UpdateArchiveRule",
             "account:EnableRegion",
+            "ec2:CreateDefaultSubnet",
+            "ec2:CreateDefaultVpc",
             "ec2:DisableEbsEncryptionByDefault",
             "ec2:DisableSnapshotBlockPublicAccess",
           ]
           Resource = "*"
+        },
+        {
+          # Settings the account baseline sets and an account administrator could otherwise weaken in one call.
+          Sid    = "ProtectAccountSettings"
+          Effect = "Deny"
+          Action = [
+            "account:DeleteAlternateContact",
+            "account:PutAlternateContact",
+            "ec2:EnableSnapshotBlockPublicAccess",
+            "ec2:ModifyInstanceMetadataDefaults",
+            "s3:PutAccountPublicAccessBlock",
+          ]
+          Resource  = "*"
+          Condition = { ArnNotLike = { "aws:PrincipalArn" = local.access_role_arn } }
+        },
+        {
+          # Without this, an administrator rewrites the trust of the role and uses the exception above.
+          Sid    = "ProtectAccessRole"
+          Effect = "Deny"
+          Action = [
+            "iam:AttachRolePolicy",
+            "iam:DeleteRole",
+            "iam:DeleteRolePolicy",
+            "iam:DetachRolePolicy",
+            "iam:PutRolePermissionsBoundary",
+            "iam:PutRolePolicy",
+            "iam:UpdateAssumeRolePolicy",
+            "iam:UpdateRole",
+          ]
+          Resource  = local.access_role_arn
+          Condition = { ArnNotLike = { "aws:PrincipalArn" = local.access_role_arn } }
         },
         {
           Sid       = "RequireImdsV2"
@@ -56,9 +97,35 @@ locals {
           Condition = { StringNotEquals = { "ec2:MetadataHttpTokens" = "required" } }
         },
         {
-          Sid      = "DenyIamUsersAndKeys"
+          # The AWS example policy: an existing instance cannot be moved back to IMDSv1.
+          Sid      = "KeepImdsV2"
           Effect   = "Deny"
-          Action   = ["iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreateUser"]
+          Action   = "ec2:ModifyInstanceMetadataOptions"
+          Resource = "arn:${local.partition}:ec2:*:*:instance/*"
+          Condition = {
+            StringNotEquals = { "ec2:Attribute/HttpTokens" = "required" }
+            Null            = { "ec2:Attribute/HttpTokens" = "false" }
+          }
+        },
+        {
+          # Credentials an instance got through IMDSv1 are refused, whoever launched the instance.
+          Sid       = "RequireImdsV2Credentials"
+          Effect    = "Deny"
+          Action    = "*"
+          Resource  = "*"
+          Condition = { NumericLessThan = { "ec2:RoleDelivery" = "2.0" } }
+        },
+        {
+          Sid    = "DenyIamUsersAndKeys"
+          Effect = "Deny"
+          Action = [
+            "iam:CreateAccessKey",
+            "iam:CreateLoginProfile",
+            "iam:CreateServiceSpecificCredential",
+            "iam:CreateUser",
+            "iam:UpdateAccessKey",
+            "iam:UpdateLoginProfile",
+          ]
           Resource = "*"
         },
       ]
@@ -346,16 +413,21 @@ resource "aws_organizations_account" "this" {
 
   name      = each.key
   email     = each.value.email
-  role_name = "OrganizationAccountAccessRole"
+  role_name = local.access_role
   tags      = each.value.tags
 
-  # Removing an entry takes the account out of the organization; it never closes it.
   close_on_deletion = false
 
   lifecycle {
     # Organizations has no API to read the role name back, so an imported account would always show a change.
     ignore_changes = [role_name]
+    # Removing or renaming an entry would take the account out of the organization, and out of the policies and the
+    # trail with it. To let an account go on purpose, remove it from the state first.
+    prevent_destroy = true
   }
+
+  # An account must be born under the centralized root access and the policies, never before them.
+  depends_on = [aws_iam_organizations_features.this, aws_organizations_policy_attachment.root]
 }
 
 # The management account gets the same account baseline as the members.

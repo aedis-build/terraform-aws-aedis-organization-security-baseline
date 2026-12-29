@@ -6,8 +6,9 @@
 #   scripts/remove-default-vpcs.sh            # lists what would be removed; changes nothing
 #   scripts/remove-default-vpcs.sh --delete   # removes
 #
-# A default VPC with any network interface is in use and is left alone. A region the account cannot reach (denied
-# by the region allowlist, or not enabled) is reported and skipped.
+# A default VPC with a network interface, a VPC endpoint or a security group of its own is in use and is left alone.
+# A region the account is denied (by the region allowlist, or not enabled) is reported and skipped. Any other error
+# is shown and makes the script exit 1.
 set -euo pipefail
 
 delete=false
@@ -37,10 +38,14 @@ remove() { # region vpc; errexit does not act inside an if, so every step return
 }
 
 failed=0
-for region in $(aws ec2 describe-regions --query 'Regions[].RegionName' --output text); do
+regions="$(aws ec2 describe-regions --query 'Regions[].RegionName' --output text)"
+for region in $regions; do
   if ! vpc="$(aws ec2 describe-vpcs --region "$region" --filters Name=is-default,Values=true \
-    --query 'Vpcs[0].VpcId' --output text 2>/dev/null)"; then
-    echo "$region: skipped (no access)"
+    --query 'Vpcs[0].VpcId' --output text 2>&1)"; then
+    case "$vpc" in
+      *UnauthorizedOperation* | *AuthFailure* | *AccessDenied* | *OptInRequired*) echo "$region: skipped (denied)" ;;
+      *) echo "$region: ERROR $vpc"; failed=1 ;;
+    esac
     continue
   fi
   if [ "$vpc" = "None" ] || [ -z "$vpc" ]; then
@@ -48,10 +53,23 @@ for region in $(aws ec2 describe-regions --query 'Regions[].RegionName' --output
     continue
   fi
 
-  in_use="$(aws ec2 describe-network-interfaces --region "$region" --filters "Name=vpc-id,Values=$vpc" \
-    --query 'length(NetworkInterfaces)' --output text)"
+  if ! in_use="$(
+    set -e
+    enis="$(aws ec2 describe-network-interfaces --region "$region" --filters "Name=vpc-id,Values=$vpc" \
+      --query 'length(NetworkInterfaces)' --output text)"
+    endpoints="$(aws ec2 describe-vpc-endpoints --region "$region" --filters "Name=vpc-id,Values=$vpc" \
+      --query 'length(VpcEndpoints)' --output text)"
+    # shellcheck disable=SC2016 # the backticks are a JMESPath literal, not a command
+    groups="$(aws ec2 describe-security-groups --region "$region" --filters "Name=vpc-id,Values=$vpc" \
+      --query 'length(SecurityGroups[?GroupName!=`default`])' --output text)"
+    echo "$((enis + endpoints + groups))"
+  )"; then
+    echo "$region: $vpc NOT checked (see the error above)"
+    failed=1
+    continue
+  fi
   if [ "$in_use" != "0" ]; then
-    echo "$region: $vpc kept ($in_use network interfaces in use)"
+    echo "$region: $vpc kept (in use: $in_use network interfaces, endpoints or security groups)"
     continue
   fi
   if [ "$delete" = false ]; then

@@ -128,13 +128,22 @@ by this module.
 | One audit trail | organization trail, all regions, management events, log file validation | a member account cannot stop it or reach its logs |
 | Trail bucket | `cloudtrail-logs-org-<account-id>` in the management account, TLS only, versioned, written only by the trail, objects expire at `logs_retention_days` (90) | the only cost of the baseline: cents a month |
 | The baseline cannot be undone from inside | SCP `baseline-protection` | see the list below |
-| Only the regions you allow | SCP `region-allowlist`, from `allowed_regions`; global services are exempt (the list of the AWS example policy, plus the account and billing consoles) | nothing runs where nobody is looking |
+| Only the regions you allow | SCP `region-allowlist`, from `allowed_regions`; global services are exempt, with the few regional ones the AWS example policy also exempts (KMS, ACM, Config, WAF), plus the account and billing consoles | nothing runs where nobody is looking |
 | Spend alert | one monthly budget for the whole organization, e-mail at 50, 80 and 100% actual and 100% forecast | AWS has no spending cap; this is the warning |
 | Accounts | each entry of `accounts` is created in the organization with its tags | a new account is born with everything above |
 
-`baseline-protection` denies: leaving the organization; creating, changing, stopping or deleting a trail; turning off
-EBS encryption or the snapshot block; deleting the access analyzer; enabling an opt-in region; launching an instance
-without IMDSv2; creating an IAM user, access key or console password.
+`baseline-protection` denies, in every member account:
+
+- leaving the organization;
+- creating, changing, stopping or deleting a trail;
+- turning off EBS encryption or the snapshot block, deleting the access analyzer or archiving its findings,
+  enabling an opt-in region, creating a default VPC again;
+- launching an instance without IMDSv2, moving an instance back to IMDSv1, and using credentials an instance got
+  through IMDSv1;
+- creating an IAM user, access key, console password or service-specific credential, or reactivating an old one;
+- changing S3 Block Public Access, the snapshot block, the IMDS default or the security contact, unless the caller
+  is `OrganizationAccountAccessRole`, the role this module applies the account baseline with;
+- deleting that role, or changing its trust or permissions, from inside the account.
 
 ### In every account
 
@@ -179,6 +188,14 @@ bill to be the real measure.
 
 - SCPs do not apply to the management account. Keep workloads out of it.
 - The region allowlist does not bind the management account either.
+- The account baseline of a member account can only be applied through `OrganizationAccountAccessRole`; any other
+  principal, an administrator included, is denied.
+- Removing a region from `allowed_regions` makes the next apply try to turn off EBS encryption and delete the access
+  analyzer there, which `baseline-protection` denies. Remove those resources from the state instead.
+- Removing or renaming an entry of `accounts` is refused (`prevent_destroy`): it would take the account out of the
+  organization. To let an account go on purpose, remove it from the state first.
+- An Auto Scaling group whose launch template does not require IMDSv2 can still launch instances: service-linked
+  roles are outside SCPs. The credentials of those instances are refused when they come through IMDSv1.
 - `deny-root-user` and the IAM user ban have no exceptions. A service that needs an IAM user or the root user in a
   member account will be denied.
 - The budget warns; it stops nothing. Cost data is 8 to 24 hours late.

@@ -54,10 +54,40 @@ run "organization_defaults" {
   }
   assert {
     condition = alltrue([
-      for action in ["organizations:LeaveOrganization", "cloudtrail:StopLogging", "ec2:DisableEbsEncryptionByDefault", "iam:CreateAccessKey", "ec2:RunInstances"] :
+      for action in [
+        "organizations:LeaveOrganization", "cloudtrail:StopLogging", "ec2:DisableEbsEncryptionByDefault", "ec2:DisableSnapshotBlockPublicAccess",
+        "access-analyzer:DeleteAnalyzer", "access-analyzer:CreateArchiveRule", "ec2:CreateDefaultVpc", "iam:CreateUser", "iam:CreateAccessKey",
+        "ec2:RunInstances", "ec2:ModifyInstanceMetadataOptions",
+      ] :
       contains(flatten([for s in jsondecode(aws_organizations_policy.this["baseline-protection"].content).Statement : s.Action]), action)
     ])
-    error_message = "baseline-protection denies leaving, stopping the trail, turning off EBS encryption, access keys and instances without IMDSv2"
+    error_message = "baseline-protection denies leaving, touching the trail, turning off EBS encryption or the snapshot block, silencing the analyzer, IAM users and instances without IMDSv2"
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_organizations_policy.this["baseline-protection"].content).Statement :
+      s.Condition.ArnNotLike["aws:PrincipalArn"] == "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+      if contains(["ProtectAccountSettings", "ProtectAccessRole"], s.Sid)
+    ])
+    error_message = "only the organization access role may change the account settings and the role itself"
+  }
+  assert {
+    condition = alltrue([
+      for action in ["s3:PutAccountPublicAccessBlock", "ec2:EnableSnapshotBlockPublicAccess", "ec2:ModifyInstanceMetadataDefaults", "account:PutAlternateContact"] :
+      contains([for s in jsondecode(aws_organizations_policy.this["baseline-protection"].content).Statement : s.Action if s.Sid == "ProtectAccountSettings"][0], action)
+    ])
+    error_message = "an account administrator cannot weaken S3 Block Public Access, the snapshot block, the IMDS default or the security contact"
+  }
+  assert {
+    condition = alltrue([
+      for action in ["iam:UpdateAssumeRolePolicy", "iam:DeleteRole", "iam:PutRolePolicy", "iam:AttachRolePolicy"] :
+      contains([for s in jsondecode(aws_organizations_policy.this["baseline-protection"].content).Statement : s.Action if s.Sid == "ProtectAccessRole"][0], action)
+    ]) && [for s in jsondecode(aws_organizations_policy.this["baseline-protection"].content).Statement : s.Resource if s.Sid == "ProtectAccessRole"][0] == "arn:aws:iam::*:role/OrganizationAccountAccessRole"
+    error_message = "the organization access role cannot be deleted, re-trusted or given other permissions from inside the account"
+  }
+  assert {
+    condition     = [for s in jsondecode(aws_organizations_policy.this["baseline-protection"].content).Statement : s.Condition.NumericLessThan["ec2:RoleDelivery"] if s.Sid == "RequireImdsV2Credentials"][0] == "2.0"
+    error_message = "credentials obtained through IMDSv1 are refused"
   }
   assert {
     condition     = toset(aws_iam_organizations_features.this.enabled_features) == toset(["RootCredentialsManagement", "RootSessions"])
