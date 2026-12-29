@@ -2,15 +2,19 @@
 
 Terraform module (provider `hashicorp/aws` v6) that gives an AWS organization, and every account in it, the security
 points of the Well-Architected Framework that cost nothing extra. It is applied once, from the management account, and
-a new account gets the whole baseline by adding one entry. The paid services the framework also recommends (GuardDuty,
+a new account gets the whole baseline by adding one entry and one module block. The paid services the framework also recommends (GuardDuty,
 Security Hub, Config, Inspector, Macie) are options, off by default.
 
-> **Status: design.** This README is the specification. The module code arrives in the next pull requests; until the
-> first release there is nothing to apply. The open points are listed in [Open points](#open-points).
+> **Status: no release yet.** The no-cost baseline is implemented. The [paid options](#paid-options) are designed
+> and not yet in the module.
 
 ## Usage
 
 ```hcl
+provider "aws" {
+  region = "us-east-1" # the management account
+}
+
 module "baseline" {
   source  = "aedis-build/aedis-organization-security-baseline/aws"
   version = "1.0.0" # an exact release; releases are immutable
@@ -26,10 +30,54 @@ module "baseline" {
     }
   }
 }
+
+# One provider and one block per member account.
+provider "aws" {
+  alias  = "aedis"
+  region = "us-east-1"
+
+  assume_role {
+    role_arn = "arn:aws:iam::${module.baseline.account_ids["aedis"]}:role/OrganizationAccountAccessRole"
+  }
+}
+
+module "aedis" {
+  source  = "aedis-build/aedis-organization-security-baseline/aws//modules/account"
+  version = "1.0.0"
+
+  providers        = { aws = aws.aedis }
+  regions          = ["us-east-1"]
+  security_contact = { name = "Security", title = "Security", email = "security@example.com", phone = "+1 555 0100" }
+}
 ```
 
-Run it with credentials of the management account (IAM Identity Center). The module reaches each member account
-through `OrganizationAccountAccessRole`; it declares no backend and holds no credentials.
+Run it with credentials of the management account (IAM Identity Center); the module declares no backend and holds no
+credentials. The root module covers the organization and the management account. Each member account takes the
+`modules/account` submodule through a provider that assumes `OrganizationAccountAccessRole` in it: Terraform cannot
+create one provider per entry of a map, so that part is one block per account.
+
+A new account takes two applies: first its entry in `accounts`, then its provider and module block, because the
+provider needs the account ID. Its default VPCs are removed with the [script](#in-every-account).
+
+Reference of every option: [`examples/complete`](examples/complete/main.tf). `terraform test` plans the module with
+the provider mocked, with no credentials.
+
+### Before the first apply
+
+The module reads the organization and refuses to plan until these exist; it does not turn them on itself, because the
+only way Terraform has to do it would also turn off every other service integration of the organization.
+
+```bash
+aws organizations enable-policy-type --root-id <root id> --policy-type SERVICE_CONTROL_POLICY
+```
+
+```bash
+aws organizations enable-aws-service-access --service-principal iam.amazonaws.com
+```
+
+```bash
+aws organizations enable-aws-service-access --service-principal cloudtrail.amazonaws.com
+```
 
 ## What it builds
 
@@ -76,11 +124,11 @@ by this module.
 | Point | How | Why |
 |---|---|---|
 | Member accounts have no root password | centralized root access (credentials management and root sessions) | no root password to leak, no MFA device to lose; the account e-mail stops being a way in |
-| Root cannot act in a member account | SCP `deny-root-user` | a second lock if a root credential ever comes back |
+| Root cannot act in a member account | SCP `deny-root-user`; root sessions started from the management account still work | a second lock if a root credential ever comes back |
 | One audit trail | organization trail, all regions, management events, log file validation | a member account cannot stop it or reach its logs |
-| Trail bucket | in the management account, TLS only, written only by the trail, objects expire at `logs_retention_days` (90) | the only cost of the baseline: cents a month |
+| Trail bucket | `cloudtrail-logs-org-<account-id>` in the management account, TLS only, versioned, written only by the trail, objects expire at `logs_retention_days` (90) | the only cost of the baseline: cents a month |
 | The baseline cannot be undone from inside | SCP `baseline-protection` | see the list below |
-| Only the regions you allow | SCP `region-allowlist`, from `allowed_regions`; global services are exempt | nothing runs where nobody is looking |
+| Only the regions you allow | SCP `region-allowlist`, from `allowed_regions`; global services are exempt (the list of the AWS example policy, plus the account and billing consoles) | nothing runs where nobody is looking |
 | Spend alert | one monthly budget for the whole organization, e-mail at 50, 80 and 100% actual and 100% forecast | AWS has no spending cap; this is the warning |
 | Accounts | each entry of `accounts` is created in the organization with its tags | a new account is born with everything above |
 
@@ -102,13 +150,16 @@ The management account included.
 | Security contact | alternate contact from `security_contact` |
 | Default VPC | removed in every region, by `scripts/remove-default-vpcs.sh`, once per account |
 
-Terraform deletes a default VPC only when the resource is destroyed, so that one point is a script: it skips any VPC
-with a network interface in use.
+Terraform deletes a default VPC only when the resource is destroyed, so that one point is a script. Run it with
+credentials of the account. Without arguments it only lists; `--delete` removes. It keeps any VPC with a network
+interface in use, and reports and skips a region the account cannot reach. In a member account the region allowlist
+denies the other regions, so their default VPCs stay, out of reach.
 
 ## Paid options
 
-Recommended by the Well-Architected Framework, charged by AWS, **off by default**. Each is one variable; turning one on
-enables the service for the whole organization, administered from the management account.
+Recommended by the Well-Architected Framework, charged by AWS, **off by default**. **Not implemented yet**: this is
+the design. Each will be one variable; turning one on enables the service for the whole organization, administered
+from the management account.
 
 | Variable | Service | What it adds | Charged by |
 |---|---|---|---|
@@ -128,6 +179,8 @@ bill to be the real measure.
 
 - SCPs do not apply to the management account. Keep workloads out of it.
 - The region allowlist does not bind the management account either.
+- `deny-root-user` and the IAM user ban have no exceptions. A service that needs an IAM user or the root user in a
+  member account will be denied.
 - The budget warns; it stops nothing. Cost data is 8 to 24 hours late.
 - An account that joined with a root password keeps it until it is removed once, in a root session started from the
   management account. Accounts created by this module never have one.
@@ -152,8 +205,9 @@ A backend cannot create its own bucket.
 
 ## Adopting an existing organization
 
-Resources that already exist must be imported, or the first apply fails on duplicates. `examples/import` will list the
-`import` blocks for an organization set up by hand with this same baseline.
+Resources that already exist must be imported, or the first apply fails on duplicates.
+[`examples/import`](examples/import/imports.tf) lists the `import` blocks for an organization set up by hand with this
+same baseline.
 
 ## Out of the module
 
@@ -163,12 +217,3 @@ Resources that already exist must be imported, or the first apply fails on dupli
 | Networks | [`terraform-aws-aedis-vpc`](https://github.com/aedis-build/terraform-aws-aedis-vpc) |
 | Workloads and their own controls | the caller |
 | Stopping workloads when the budget is reached | the caller (for example a function that scales services to zero) |
-
-## Open points
-
-To settle before the code:
-
-- Whether `deny-root-user` leaves the centralized root sessions working; if it does not, the SCP is dropped and the
-  centralized root access stays as the only guarantee.
-- How the module reaches each member account in each allowed region without one provider block per pair.
-- The exact list of global services exempt from `region-allowlist`.
