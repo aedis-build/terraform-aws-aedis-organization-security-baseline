@@ -50,6 +50,7 @@ locals {
             "access-analyzer:CreateArchiveRule",
             "access-analyzer:DeleteAnalyzer",
             "access-analyzer:UpdateArchiveRule",
+            "access-analyzer:UpdateFindings",
             "account:EnableRegion",
             "ec2:CreateDefaultSubnet",
             "ec2:CreateDefaultVpc",
@@ -73,11 +74,13 @@ locals {
           Condition = { ArnNotLike = { "aws:PrincipalArn" = local.access_role_arn } }
         },
         {
-          # Without this, an administrator rewrites the trust of the role and uses the exception above.
+          # Without this, an administrator rewrites the trust of the role, or creates it where it does not exist,
+          # and uses the exception above.
           Sid    = "ProtectAccessRole"
           Effect = "Deny"
           Action = [
             "iam:AttachRolePolicy",
+            "iam:CreateRole",
             "iam:DeleteRole",
             "iam:DeleteRolePolicy",
             "iam:DetachRolePolicy",
@@ -123,10 +126,10 @@ locals {
             "iam:CreateLoginProfile",
             "iam:CreateServiceSpecificCredential",
             "iam:CreateUser",
-            "iam:UpdateAccessKey",
-            "iam:UpdateLoginProfile",
           ]
           Resource = "*"
+          # A root session started from the management account may still recover the root password of a member.
+          Condition = { Null = { "aws:AssumedRoot" = "true" } }
         },
       ]
     }

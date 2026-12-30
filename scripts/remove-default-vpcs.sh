@@ -54,14 +54,13 @@ for region in $regions; do
   fi
 
   if ! in_use="$(
-    set -e
     enis="$(aws ec2 describe-network-interfaces --region "$region" --filters "Name=vpc-id,Values=$vpc" \
-      --query 'length(NetworkInterfaces)' --output text)"
+      --query 'length(NetworkInterfaces)' --output text)" || exit 1
     endpoints="$(aws ec2 describe-vpc-endpoints --region "$region" --filters "Name=vpc-id,Values=$vpc" \
-      --query 'length(VpcEndpoints)' --output text)"
+      --query 'length(VpcEndpoints)' --output text)" || exit 1
     # shellcheck disable=SC2016 # the backticks are a JMESPath literal, not a command
     groups="$(aws ec2 describe-security-groups --region "$region" --filters "Name=vpc-id,Values=$vpc" \
-      --query 'length(SecurityGroups[?GroupName!=`default`])' --output text)"
+      --query 'length(SecurityGroups[?GroupName!=`default`])' --output text)" || exit 1
     echo "$((enis + endpoints + groups))"
   )"; then
     echo "$region: $vpc NOT checked (see the error above)"

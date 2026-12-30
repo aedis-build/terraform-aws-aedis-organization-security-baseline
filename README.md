@@ -140,7 +140,7 @@ by this module.
   enabling an opt-in region, creating a default VPC again;
 - launching an instance without IMDSv2, moving an instance back to IMDSv1, and using credentials an instance got
   through IMDSv1;
-- creating an IAM user, access key, console password or service-specific credential, or reactivating an old one;
+- creating an IAM user, access key, console password or service-specific credential;
 - changing S3 Block Public Access, the snapshot block, the IMDS default or the security contact, unless the caller
   is `OrganizationAccountAccessRole`, the role this module applies the account baseline with;
 - deleting that role, or changing its trust or permissions, from inside the account.
@@ -196,8 +196,10 @@ bill to be the real measure.
   organization. To let an account go on purpose, remove it from the state first.
 - An Auto Scaling group whose launch template does not require IMDSv2 can still launch instances: service-linked
   roles are outside SCPs. The credentials of those instances are refused when they come through IMDSv1.
-- `deny-root-user` and the IAM user ban have no exceptions. A service that needs an IAM user or the root user in a
-  member account will be denied.
+- The billing and operations alternate contacts of a member account are also changed only through
+  `OrganizationAccountAccessRole`.
+- `deny-root-user` and the IAM user ban have no exceptions, other than a root session started from the management
+  account. A service that needs an IAM user or the root user in a member account will be denied.
 - The budget warns; it stops nothing. Cost data is 8 to 24 hours late.
 - An account that joined with a root password keeps it until it is removed once, in a root session started from the
   management account. Accounts created by this module never have one.
@@ -221,6 +223,14 @@ Create that bucket once, by hand, before the first `terraform init`: versioned, 
 A backend cannot create its own bucket.
 
 ## Adopting an existing organization
+
+Before the first apply in an organization that already runs workloads:
+
+- Instances still using IMDSv1 lose every AWS call the moment `baseline-protection` is attached, the SSM agent
+  included. Check the `MetadataNoToken` metric of EC2 in CloudWatch first.
+- An account that joined by invitation may not have `OrganizationAccountAccessRole`. Create it, with its
+  administrator permissions and a trust of the management account only, before the policies are attached:
+  afterwards nobody in the account can create it or give it permissions.
 
 Resources that already exist must be imported, or the first apply fails on duplicates.
 [`examples/import`](examples/import/imports.tf) lists the `import` blocks for an organization set up by hand with this
