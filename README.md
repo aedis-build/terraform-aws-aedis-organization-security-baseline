@@ -124,6 +124,40 @@ enables the service for the whole organization, administered from the management
 Prices change and depend on volume: read the pricing page of each service before turning it on, and expect the first
 bill to be the real measure.
 
+## Well-Architected references
+
+Each point comes from a best practice of the AWS Well-Architected Framework. The links go to the practice in the
+[Security Pillar](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/welcome.html) or the
+[Cost Optimization Pillar](https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/welcome.html).
+
+| Point of the baseline | Best practice |
+|---|---|
+| One account per product line, no workloads in the management account | [SEC01-BP01 Separate workloads using accounts](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_securely_operate_multi_accounts.html) |
+| No root credentials in member accounts, `deny-root-user`, security contact | [SEC01-BP02 Secure account root user and properties](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_securely_operate_aws_account.html) |
+| No IAM users, access keys or console passwords | [SEC02-BP02 Use temporary credentials](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_identities_unique.html) |
+| SCPs `baseline-protection` and `region-allowlist` | [SEC03-BP05 Define permission guardrails for your organization](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_permissions_define_guardrails.html) |
+| Access analyzer `external-access`, S3 Block Public Access, snapshot sharing blocked | [SEC03-BP07 Analyze public and cross-account access](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_permissions_analyze_cross_account.html) |
+| Organization trail | [SEC04-BP01 Configure service and application logging](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_detect_investigate_events_app_service_logging.html) |
+| Trail bucket in one account, out of reach of the members | [SEC04-BP02 Capture logs, findings, and metrics in standardized locations](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_detect_investigate_events_logs.html) |
+| EBS encryption by default | [SEC08-BP02 Enforce encryption at rest](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_protect_data_rest_encrypt.html), [SEC08-BP03 Automate data at rest protection](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_protect_data_rest_automate_protection.html) |
+| Budget with alerts | [COST02-BP05 Implement cost controls](https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/cost_govern_usage_controls.html), [COST03-BP05 Configure billing and cost management tools](https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/cost_monitor_usage_config_tools.html) |
+
+Two points have no numbered practice of their own: IMDSv2 required and the removal of the default VPCs. They come from
+the service guidance of Amazon EC2 and Amazon VPC, and from the AWS Foundational Security Best Practices standard.
+
+The paid options:
+
+| Option | Best practice |
+|---|---|
+| `guardduty`, `cloudtrail_data_events`, `cloudtrail_insights` | [SEC04-BP01 Configure service and application logging](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_detect_investigate_events_app_service_logging.html) |
+| `security_hub` | [SEC04-BP03 Correlate and enrich security alerts](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_detect_investigate_events_security_alerts.html) |
+| `config` | [SEC04-BP04 Initiate remediation for non-compliant resources](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_detect_investigate_events_noncompliant_resources.html) |
+| `inspector` | [SEC06-BP01 Perform vulnerability management](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_protect_compute_vulnerability_management.html) |
+| `macie` | [SEC07-BP03 Automate identification and classification](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_data_classification_auto_classification.html) |
+| `unused_access_analyzer` | [SEC03-BP04 Reduce permissions continuously](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_permissions_continuous_reduction.html) |
+
+The framework is revised by AWS from time to time and the numbers can move; the links are the reference.
+
 ## Limits
 
 - SCPs do not apply to the management account. Keep workloads out of it.
